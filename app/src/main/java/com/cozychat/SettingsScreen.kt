@@ -290,10 +290,11 @@ private fun FlatSwitch(on: Boolean) {
 private fun FlatSlider(value: Int, min: Int, max: Int, step: Int, onChange: (Int) -> Unit) {
     val sp = LocalSP.current
     var w by remember { mutableStateOf(1f) }
+    val latest by rememberUpdatedState(onChange)   // the pointer handlers below live forever, so they must not keep an old callback
     fun at(x: Float) {
-        val f = (x / w).coerceIn(0f, 1f)
+        val f = (x / w.coerceAtLeast(1f)).coerceIn(0f, 1f)
         val raw = min + f * (max - min)
-        onChange((Math.round(raw / step) * step).coerceIn(min, max))
+        latest((Math.round(raw / step) * step).coerceIn(min, max))
     }
     val frac = if (max == min) 0f else (value - min).toFloat() / (max - min)
     Box(
@@ -467,6 +468,8 @@ fun SettingsScreen() {
                     FlatBtn("Confirm", true) {
                         close(); app.toast(msg, "", "✅")
                         if (msg.startsWith("Logged out")) app.scope.launch { delay(700); app.logout() }
+                        // "Clear all chats" only showed a toast before; now it really empties every conversation
+                        if (msg == "All chats cleared") app.clearAllChats()
                     }
                 }
             }

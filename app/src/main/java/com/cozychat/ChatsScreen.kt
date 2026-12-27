@@ -217,10 +217,12 @@ private fun ChatRow(c: Chat, selected: Boolean, sel: MutableList<Int>, modifier:
         Avatar(c.emoji, c.id, size = 56.dp, group = c.group, online = c.online, checked = selected)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Head(c.name, Modifier.weight(1f, fill = false), size = 16.8f, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (c.fav) ZIcon("star", size = 13.dp, tint = pal.ac, filled = true)
-                if (c.muted) ZIcon("bell-off", size = 13.dp, tint = pal.mu)
-                Spacer(Modifier.weight(1f))
+                // name + icons share all the free width (the old spacer cut long names off at half the row)
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Head(c.name, Modifier.weight(1f, fill = false), size = 16.8f, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (c.fav) ZIcon("star", size = 13.dp, tint = pal.ac, filled = true)
+                    if (c.muted) ZIcon("bell-off", size = 13.dp, tint = pal.mu)
+                }
                 Txt(c.time, size = 11.5f, color = if (c.unread > 0) pal.ac else pal.mu, weight = if (c.unread > 0) FontWeight.ExtraBold else FontWeight.SemiBold)
             }
             Spacer(Modifier.height(2.dp))
@@ -254,6 +256,11 @@ private fun RowScope.PreviewLine(c: Chat) {
     if (c.draft.isNotEmpty()) {
         Txt("Draft: ", size = 13.8f, color = Red, weight = FontWeight.ExtraBold)
         Txt(c.draft, Modifier.weight(1f, fill = false), size = 13.8f, color = pal.mu, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    // Settings → Messaging → "Show message preview" was never read before
+    if (!LocalApp.current.S.b("prev") && !c.mine) {
+        Txt("New message", Modifier.weight(1f, fill = false), size = 13.8f, color = pal.mu, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
     if (c.mine) Txt("✓✓ ", size = 12.5f, color = if (c.ticks == 3) Blue else pal.mu)

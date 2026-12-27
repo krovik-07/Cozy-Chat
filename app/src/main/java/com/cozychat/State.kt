@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
@@ -20,6 +22,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -102,12 +105,19 @@ class BurstSpec(val id: Int, val emojis: List<String>, val x: Float, val y: Floa
 
 class ActiveCall(val contactId: Int, val name: String, val emoji: String, val grad: Int, video: Boolean, val incoming: Boolean) {
     var video by mutableStateOf(video)
-    var ok by mutableStateOf(false)
+    /** incoming | calling | connected | ended | noanswer | busy | failed */
+    var phase by mutableStateOf(if (incoming) "incoming" else "calling")
+    var ringing by mutableStateOf(false)
     var secs by mutableStateOf(0)
     var mu by mutableStateOf(false)
     var sp by mutableStateOf(false)
     var camOff by mutableStateOf(false)
-    var status by mutableStateOf(if (incoming) (if (video) "Incoming video call…" else "Incoming call…") else "Calling…")
+    var rec by mutableStateOf(false)
+    var hold by mutableStateOf(false)
+    var poor by mutableStateOf(false)
+    var logged = false
+    val ok: Boolean get() = phase == "connected"
+    val terminal: Boolean get() = phase == "ended" || phase == "noanswer" || phase == "busy" || phase == "failed"
 }
 
 class AppState(val ctx: Context) {
@@ -170,7 +180,7 @@ class AppState(val ctx: Context) {
     fun logout() {
         loggedIn = false
         prefs.edit().putBoolean("loggedIn", false).apply()
-        closeSheet(); chatId = null; settingsOpen = false; settingsStack.clear(); contactProfile = false; tab = 0
+        closeCall(); popup = null; closeSheet(); chatId = null; settingsOpen = false; settingsStack.clear(); contactProfile = false; tab = 0
         authKey++
     }
 
@@ -251,7 +261,7 @@ class AppState(val ctx: Context) {
         thread(chatId).add(msg)
         if (m.from == "me") {
             updateChat(chatId) { it.copy(preview = previewOf(msg), sender = "", mine = true, ticks = 1, time = "now", ts = 0, draft = "", unread = 0) }
-            if (msg.status == 1 && !msg.uploading) {
+            if (msg.status == 0 && !msg.uploading) {
                 val t = thread(chatId)
                 scope.launch {
                     delay(800)
@@ -263,28 +273,43 @@ class AppState(val ctx: Context) {
         return id
     }
 
+    fun clearAllChats() {
+        for (c in chats.toList()) {
+            thread(c.id).clear()
+            updateChat(c.id) { it.copy(preview = "", unread = 0, draft = "", typing = false, mine = false, sender = "") }
+        }
+    }
+
     fun editMessage(chatId: Int, id: Int, f: (Msg) -> Msg) {
         val t = thread(chatId)
         val i = t.indexOfFirst { it.id == id }
         if (i >= 0) t[i] = f(t[i])
     }
 
+    private val replyJobs = HashMap<Int, Job>()
+
     fun simulateReply(chatId: Int) {
         if (chatId in blocked) return
-        scope.launch {
-            delay(600)
-            updateChat(chatId) { it.copy(typing = true) }
-            val t = thread(chatId)
-            for (i in t.indices) if (t[i].from == "me" && t[i].status < 2) t[i] = t[i].copy(status = 2)
-            delay(1600)
-            updateChat(chatId) { it.copy(typing = false, ticks = 3) }
-            for (i in t.indices) if (t[i].from == "me") t[i] = t[i].copy(status = 3)
-            val sticker = Math.random() > 0.82
-            val txt = if (sticker) "🥰" else ReplyTexts.random()
-            val m = Msg(0, "her", if (sticker) "stk" else "text", txt)
-            val id = addMessage(chatId, m)
-            updateChat(chatId) { it.copy(preview = txt, sender = "", mine = false, ticks = 0, time = "now", ts = 0, unread = if (this@AppState.chatId == chatId) 0 else it.unread + 1) }
-            if (this@AppState.chatId != chatId) notifyIncoming(chat(chatId))
+        // one pending reply per chat: sending several messages quickly no longer makes the typing indicator flicker
+        replyJobs[chatId]?.cancel()
+        replyJobs[chatId] = scope.launch {
+            try {
+                delay(1000)
+                if (chat(chatId) == null) return@launch
+                updateChat(chatId) { it.copy(typing = true) }
+                val t = thread(chatId)
+                for (i in t.indices) if (t[i].from == "me" && t[i].status in 1..1) t[i] = t[i].copy(status = 2)
+                delay(1600)
+                updateChat(chatId) { it.copy(typing = false, ticks = 3) }
+                for (i in t.indices) if (t[i].from == "me" && !t[i].uploading) t[i] = t[i].copy(status = 3)
+                val sticker = Math.random() > 0.82
+                val txt = if (sticker) "🥰" else ReplyTexts.random()
+                addMessage(chatId, Msg(0, "her", if (sticker) "stk" else "text", txt))
+                updateChat(chatId) { it.copy(preview = txt, sender = "", mine = false, ticks = 0, time = "now", ts = 0, unread = if (this@AppState.chatId == chatId) 0 else it.unread + 1) }
+                if (this@AppState.chatId != chatId) notifyIncoming(chat(chatId))
+            } finally {
+                updateChat(chatId) { if (it.typing) it.copy(typing = false) else it }
+            }
         }
     }
 
@@ -305,7 +330,7 @@ class AppState(val ctx: Context) {
         val shown = if (hidden) "Hidden message" else text
         val open = this.chatId == chatId
         updateChat(chatId) {
-            it.copy(preview = shown, mine = false, ticks = 0, typing = false, draft = "", time = "now", ts = 0, unread = if (open) 0 else it.unread + 1)
+            it.copy(preview = shown, mine = false, ticks = 0, typing = false, time = "now", ts = 0, unread = if (open) 0 else it.unread + 1)
         }
         addMessage(chatId, Msg(0, "her", "text", shown))
         bump = chatId
@@ -324,7 +349,7 @@ class AppState(val ctx: Context) {
         scope.launch {
             delay(12000)
             while (true) {
-                val pool = chats.filter { !it.archived && !it.typing && it.id != chatId }
+                val pool = chats.filter { !it.archived && !it.typing && it.id != chatId && it.id !in blocked }
                 if (pool.isNotEmpty()) incomingMessage(pool.random().id, IncomingTexts.random())
                 delay(16000)
             }
@@ -335,41 +360,145 @@ class AppState(val ctx: Context) {
     val calls = mutableStateListOf<CallLog>().apply { addAll(seedCalls()) }
     var callId = 20
     var call by mutableStateOf<ActiveCall?>(null)
+    private var callJob: Job? = null
+    private var tickJob: Job? = null
+    private val extraContacts = HashMap<Int, Contact>()
 
-    fun contact(id: Int): Contact = Contacts.firstOrNull { it.id == id } ?: Contact(id, "Unknown", "👤")
+    fun contact(id: Int): Contact = Contacts.firstOrNull { it.id == id } ?: extraContacts[id] ?: Contact(id, "Unknown", "👤")
+
+    private fun netCaps(): NetworkCapabilities? = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)
+    } catch (e: Exception) { null }
+
+    private fun isOnline(): Boolean {
+        val caps = netCaps()
+        return caps == null || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun isPoorLink(): Boolean {
+        val kbps = netCaps()?.linkDownstreamBandwidthKbps ?: return false
+        return kbps in 1..1200
+    }
+
+    /** Simulated far end: some contacts are always busy / never pick up so every call state can be seen. */
+    private fun outcomeFor(id: Int): String = when {
+        id % 4 == 0 -> "busy"
+        id % 5 == 0 -> "noanswer"
+        else -> "answer"
+    }
 
     fun startCall(contactId: Int, video: Boolean, incoming: Boolean = false) {
         if (call != null) return
         val c = contact(contactId)
-        call = ActiveCall(c.id, c.name, c.emoji, c.id, video, incoming)
-        if (incoming) hapPattern(longArrayOf(0, 300, 200, 300, 200, 300))
+        beginCall(ActiveCall(c.id, c.name, c.emoji, c.id, video, incoming))
     }
 
     fun startCallWith(name: String, emoji: String, grad: Int, video: Boolean) {
         if (call != null) return
-        call = ActiveCall(grad, name, emoji, grad, video, false)
+        val known = Contacts.firstOrNull { it.name == name }
+        val cid = known?.id ?: (1000 + grad)
+        if (known == null && !extraContacts.containsKey(cid)) extraContacts[cid] = Contact(cid, name, emoji)
+        beginCall(ActiveCall(cid, name, emoji, grad, video, false))
+    }
+
+    private fun beginCall(c: ActiveCall) {
+        callJob?.cancel(); tickJob?.cancel()
+        call = c
+        callJob = scope.launch { runCall(c) }
+    }
+
+    private suspend fun runCall(c: ActiveCall) {
+        if (c.incoming) {
+            hapPattern(longArrayOf(0, 300, 200, 300, 200, 300))
+            delay(22000)
+            if (call === c && c.phase == "incoming") endCall("missed")
+            return
+        }
+        if (!isOnline()) { delay(1400); finishOutgoing(c, "failed"); return }
+        delay(1800)
+        if (call !== c) return
+        c.ringing = true
+        when (outcomeFor(c.contactId)) {
+            "busy" -> { delay(2200); finishOutgoing(c, "busy") }
+            "noanswer" -> { delay(8000); finishOutgoing(c, "noanswer") }
+            else -> { delay(2400); connectCall() }
+        }
+    }
+
+    private fun finishOutgoing(c: ActiveCall, phase: String) {
+        if (call !== c || c.terminal) return
+        c.phase = phase
+        logCall(c, "out", 0, false)
+        hapPattern(longArrayOf(0, 60, 60, 60))
+    }
+
+    private fun logCall(c: ActiveCall, dir: String, dur: Int, unread: Boolean) {
+        if (c.logged) return
+        c.logged = true
+        calls.add(0, CallLog(++callId, c.contactId, dir, c.video, nowTime(), dur, 0, unread))
     }
 
     fun connectCall() {
         val c = call ?: return
-        c.ok = true; c.secs = 0; c.status = "0:00"; hap(60)
+        if (c.phase == "connected" || c.terminal) return
+        c.phase = "connected"; c.secs = 0; hap(60)
+        c.poor = isPoorLink()
+        tickJob?.cancel()
+        tickJob = scope.launch {
+            var n = 0
+            while (call === c && c.phase == "connected") {
+                delay(1000)
+                if (call !== c || c.phase != "connected") break
+                c.secs++
+                n++
+                if (n % 4 == 0) c.poor = isPoorLink()
+            }
+        }
     }
 
     fun endCall(why: String) {
         val c = call ?: return
-        call = null
-        val dir = if (c.incoming) (if (c.ok) "in" else "miss") else "out"
-        val un = c.incoming && !c.ok && why == "missed"
-        calls.add(0, CallLog(++callId, c.contactId, dir, c.video, nowTime(), if (c.ok) c.secs else 0, 0, un))
-        toast(
-            if (c.ok) "Call ended · ${fmtDur(c.secs)}"
-            else if (c.incoming) (if (un) "Missed call from ${c.name}" else "Call declined")
-            else "No answer from ${c.name}", "", "📞"
-        )
-        val cid = chatId
-        if (c.ok && cid != null && chat(cid)?.name == c.name) {
-            addMessage(cid, Msg(0, "sys", "sys", "📞 Call ended · ${fmtDur(c.secs).let { if (it.length < 5) "0$it" else it }}"))
+        if (c.terminal) { closeCall(); return }
+        callJob?.cancel(); tickJob?.cancel()
+        if (c.phase == "connected") {
+            c.phase = "ended"; c.rec = false
+            logCall(c, if (c.incoming) "in" else "out", c.secs, false)
+            val cid = chatId
+            if (cid != null && chat(cid)?.name == c.name) {
+                addMessage(cid, Msg(0, "sys", "sys", "📞 Call ended · ${fmtDur(c.secs).let { if (it.length < 5) "0$it" else it }}"))
+            }
+        } else if (c.incoming) {
+            val missed = why == "missed"
+            logCall(c, "miss", 0, missed)
+            toast(if (missed) "Missed call from ${c.name}" else "Call declined", "", "📞")
+            call = null
+        } else {
+            logCall(c, "out", 0, false)
+            toast("Call cancelled", "", "📞")
+            call = null
         }
+    }
+
+    /** Back button / Done: closes a finished call screen, otherwise hangs up. */
+    fun hangup() {
+        val c = call ?: return
+        if (c.terminal) closeCall() else endCall("declined")
+    }
+
+    fun closeCall() { callJob?.cancel(); tickJob?.cancel(); call = null }
+
+    fun redial() {
+        val c = call ?: return
+        beginCall(ActiveCall(c.contactId, c.name, c.emoji, c.grad, c.video, false))
+    }
+
+    /** "Message" button on a call screen: leaves the call and opens (or offers) a chat with that person. */
+    fun messageFromCall() {
+        val c = call ?: return
+        val target = chats.firstOrNull { it.name == c.name }
+        if (c.terminal) closeCall() else { endCall("declined"); if (call === c) closeCall() }
+        if (target != null) openChat(target.id) else toast("No chat with ${c.name} yet", "", "💬")
     }
 
     // ----- shared UI: sheets, popups, confetti -----

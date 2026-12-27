@@ -122,7 +122,7 @@ fun ChatScreen() {
     fun status(): String = if (connecting) "connecting…" else if (typing) "typing…" else if (chat.group) "${chat.id * 3 + 4} members" else if (chat.online) "online" else "last seen recently"
 
     fun send(m: Msg) {
-        app.addMessage(id, m.copy(from = "me", status = if (m.uploading) 1 else 1, replyTo = replyTo))
+        app.addMessage(id, m.copy(from = "me", status = if (m.uploading) 1 else 0, replyTo = replyTo))
         replyTo = 0; emojiOpen = false
         app.simulateReply(id)
     }
@@ -236,7 +236,7 @@ fun ChatScreen() {
 
             // ----- messages -----
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val ordered = msgs.asReversed()
+                val ordered = msgs.toList().asReversed()
                 LazyColumn(
                     Modifier.fillMaxSize(), state = listState, reverseLayout = true,
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),

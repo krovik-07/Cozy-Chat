@@ -85,5 +85,10 @@ object IconSvg {
         "tablet" to """<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M11 18h2"/>""",
         "label" to """<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/>""",
         "music" to """<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>""",
+        "user-plus" to """<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6M23 11h-6"/>""",
+        "mic-off" to """<path d="M2 2l20 20"/><path d="M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7"/><path d="M17 16.9A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.1 1.2M12 19v3M8 22h8"/>""",
+        "video-off" to """<path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.7 0H14a2 2 0 0 1 2 2v3.3l1 1L23 7v10"/><path d="M2 2l20 20"/>""",
+        "record" to """<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" fill="currentColor"/>""",
+        "wave" to """<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>""",
     )
 }

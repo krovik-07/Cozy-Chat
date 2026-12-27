@@ -61,10 +61,12 @@ fun CallsScreen() {
     var f by remember { mutableStateOf("all") }
     var q by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { if (app.ldCalls) { delay(900); app.ldCalls = false } }
-    LaunchedEffect(Unit) {
-        if (!demoCallShown) {
+    // demo of the incoming-call screen: only after the user has stayed on the Calls tab for a while
+    // (it used to pop up out of nowhere while chatting, because hidden tabs stay composed)
+    LaunchedEffect(app.tab) {
+        if (app.tab == 1 && !demoCallShown) {
             delay(14000)
-            if (app.call == null && !demoCallShown && app.loggedIn) { demoCallShown = true; app.startCall(2, true, true) }
+            if (app.tab == 1 && app.call == null && !demoCallShown && app.loggedIn) { demoCallShown = true; app.startCall(2, true, true) }
         }
     }
     val missed = app.missedTotal

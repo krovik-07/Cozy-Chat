@@ -3,6 +3,7 @@
 package com.cozychat
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -34,6 +35,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // no grey scrim behind 3-button navigation: the app draws its own background there
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         val app = appHolder ?: AppState(applicationContext).also { appHolder = it }
         setContent { CozyRoot(app) }
     }
@@ -52,12 +55,14 @@ fun CozyRoot(app: AppState) {
     val fz = S.i("fz") / 100f
     val view = LocalView.current
 
+    // sign-in and call screens are always light (pastel glass), so the system bar icons must be dark there
+    val glassUi = !app.loggedIn || app.call != null
     SideEffect {
         val w = (view.context as? Activity)?.window
         if (w != null) {
             val c = WindowCompat.getInsetsController(w, view)
-            c.isAppearanceLightStatusBars = !pal.dark
-            c.isAppearanceLightNavigationBars = !pal.dark
+            c.isAppearanceLightStatusBars = glassUi || !pal.dark
+            c.isAppearanceLightNavigationBars = glassUi || !pal.dark
         }
     }
     LaunchedEffect(app.loggedIn) {
@@ -75,7 +80,6 @@ fun CozyRoot(app: AppState) {
     ) {
         Box(Modifier.fillMaxSize().background(pal.bg)) {
             if (!app.loggedIn) {
-                Backdrop()
                 AuthFlow()
             } else {
                 MainUI(app)
@@ -112,7 +116,7 @@ private fun MainUI(app: AppState) {
     BackHandler(enabled = hasBackWork) {
         when {
             app.sheetEntry != null -> app.closeSheet()
-            app.call != null -> app.endCall("declined")
+            app.call != null -> app.hangup()
             app.settingsOpen -> app.settingsBack()
             app.contactProfile -> app.contactProfile = false
             app.chatId != null -> app.closeChat()

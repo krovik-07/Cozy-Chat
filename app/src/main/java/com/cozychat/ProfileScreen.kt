@@ -36,18 +36,22 @@ fun showAvatarSheet(app: AppState, onPick: () -> Unit, onApply: (String, Int) ->
         val pal = LocalPal.current
         var emo by remember { mutableStateOf(AvatarEmojis.indexOf(startEmoji).coerceAtLeast(0)) }
         var gr by remember { mutableStateOf(startGrad) }
+        // picking an emoji used to delete the uploaded photo straight away, even if the sheet was then closed
+        var keep by remember { mutableStateOf(true) }
+        LaunchedEffect(app.photo) { if (app.photo != null) keep = true }
+        val shownPhoto = if (keep) app.photo else null
         SheetTitle("Change avatar", center = true)
         Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
-            Avatar(AvatarEmojis[emo], gr, size = 96.dp, photo = app.photo, brush = avatarBrush(gr))
+            Avatar(AvatarEmojis[emo], gr, size = 96.dp, photo = shownPhoto, brush = avatarBrush(gr))
         }
         for (row in 0 until 2) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (col in 0 until 6) {
                     val i = row * 6 + col
                     Box(
-                        Modifier.weight(1f).aspectRatio(1f).tap({ emo = i; app.removePhoto() })
-                            .neu(RR(16), if (i == emo && app.photo == null) Neu.Inset else Neu.Clay, fill = pal.c2)
-                            .then(if (i == emo && app.photo == null) Modifier.border(3.dp, pal.ac, RR(16)) else Modifier),
+                        Modifier.weight(1f).aspectRatio(1f).tap({ emo = i; keep = false })
+                            .neu(RR(16), if (i == emo && shownPhoto == null) Neu.Inset else Neu.Clay, fill = pal.c2)
+                            .then(if (i == emo && shownPhoto == null) Modifier.border(3.dp, pal.ac, RR(16)) else Modifier),
                         contentAlignment = Alignment.Center
                     ) { Txt(AvatarEmojis[i], size = 24f) }
                 }
@@ -64,8 +68,8 @@ fun showAvatarSheet(app: AppState, onPick: () -> Unit, onApply: (String, Int) ->
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SheetBtn("Upload a photo", { onPick() }, icon = "camera")
-            if (app.photo != null) SheetBtn("Remove photo", { app.removePhoto() }, icon = "trash")
-            PrimaryBtn("Use this avatar", { dismiss(); onApply(AvatarEmojis[emo], gr) })
+            if (app.photo != null) SheetBtn("Remove photo", { app.removePhoto(); keep = false }, icon = "trash")
+            PrimaryBtn("Use this avatar", { if (!keep) app.removePhoto(); dismiss(); onApply(AvatarEmojis[emo], gr) })
         }
     }
 }
